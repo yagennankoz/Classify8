@@ -308,7 +308,7 @@
                 </table>
                 <p>Note: If there is no operator between keywords, <code> /&amp; </code> (AND) is inserted automatically. Keywords separated by spaces are treated as separate keywords, so enclose a phrase that contains spaces in <code>" "</code>.</p>
                 <p>Note: A keyword matches if it appears anywhere in the file name (partial match).</p>
-                <p>Note: <code>*</code> matches zero or more characters, and <code>?</code> matches exactly one character. <code>?</code> counts emoji, flags, accented letters, and rare kanji such as "𠮷" as one visible character each.</p>
+                <p>Note: <code>*</code> matches zero or more characters, and <code>?</code> matches exactly one character. <code>?</code> counts emoji, flags, accented letters, and rare kanji such as "𠮷" as one visible character each. Only the half-width <code>*</code> and <code>?</code> are wildcards; the full-width characters ＊ and ？ are treated as ordinary text.</p>
                 <p>Note: The <strong>Ignore full-width/half-width differences</strong> and <strong>Ignore hiragana/katakana differences</strong> options on the General tab also apply to search conditions.</p>
                 <p>Note: If a condition is written incorrectly (for example, a missing closing parenthesis), you are notified with an error when you save the rule.</p>
             </section>
@@ -350,7 +350,7 @@
                 <h2>Global Settings (Options)</h2>
                 <p>Choose <code>[Options] &gt; [Settings]</code> from the menu to change how the whole application behaves.</p>
                 <h3>Name Conflicts</h3>
-                <p>Decides what to do when a file with the same name already exists in the destination, separately for when the sizes are the same and when they are different. (As a safety feature, a file is treated as identical even if its name differs only by a number such as <code>(1)</code>, as long as the size matches and the timestamps differ by 2 seconds or less. Such files are quickly skipped or cleaned up.)</p>
+                <p>Decides what to do when a file with the same name already exists in the destination, separately for when the sizes are the same and when they are different. (As a safety feature, a file is treated as identical even if its name differs only by a number such as <code>(1)</code>, and is skipped or cleaned up. If the names are the same, files count as identical when the sizes match and the timestamps differ by 2 seconds or less. If the names differ by a number, the contents are always compared as well.)</p>
                 <p>In addition, if you turn on <strong>If the sizes match but only the timestamps differ, compare the contents to check whether the files are identical</strong>, files with exactly the same content are also treated as duplicates (on by default). When the contents are the same, this takes precedence over the same-name handling above. This may take time for large files or slow drives.</p>
 
                 <h3>Exclusions (global)</h3>
@@ -387,6 +387,8 @@
                 <h3>Safety features</h3>
                 <ul>
                     <li>A drive root searched together with its subfolders, and folders under Windows or Program Files, cannot be used as a source.</li>
+                    <li>When subfolders are searched, links such as junctions are followed. Links that are circular, overlap folders already scanned, or lead to a system folder are skipped.</li>
+                    <li>If the rules, presets, or settings file could not be loaded, a copy named <code>.bak-(date and time)</code> is kept before the file is overwritten.</li>
                     <li>If you try to exit the application while sorting is in progress, it asks for confirmation, stops the process, saves the history, and then exits.</li>
                     <li>If .NET is updated (for example, by Windows Update) while the application is running, sorting and menus no longer work correctly. In that case, a message asks you to restart before sorting starts or when you open the window from the tray. Choose "Yes" to save the rules and settings and restart.</li>
                     <li>Settings, rules, and history are saved in the same folder as the executable (or in <code>%AppData%\Classify8</code> if that folder is not writable). Unexpected errors are recorded in <code>error.log</code>.</li>

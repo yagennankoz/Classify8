@@ -368,5 +368,91 @@ namespace Classify8.Tests
             Assert.True(File.Exists(PathOf("presets.json")));
             Assert.True(File.Exists(PathOf("rules.csv")));
         }
+
+        // =========================================================
+        // 読み込めなかったファイルの保護
+        // =========================================================
+        private string[] Backups(string name) => Directory.GetFiles(DataDir, name + ".bak-*");
+
+        [Fact]
+        public void 他のアプリが編集用に開いているルールも読み込める()
+        {
+            DataManager.SaveRules(new[] { FullRule("r") });
+
+            using (new FileStream(PathOf("rules.csv"), FileMode.Open, FileAccess.ReadWrite, FileShare.Read))
+            {
+                Assert.Single(DataManager.LoadRules());
+            }
+            Assert.Empty(ReportedErrors);
+        }
+
+        [Fact]
+        public void 一時的に読めなかったファイルは_空のまま保存しても上書きされない()
+        {
+            DataManager.SaveRules(new[] { FullRule("r") });
+            DataManager.SavePresets(new[] { new Preset { AliasName = "p", DirectoryPath = "x" } });
+            DataManager.SaveSettings(new AppSettings { GlobalNgKeywords = "ng" });
+
+            using (new FileStream(PathOf("rules.csv"), FileMode.Open, FileAccess.Read, FileShare.None))
+            using (new FileStream(PathOf("presets.json"), FileMode.Open, FileAccess.Read, FileShare.None))
+            using (new FileStream(PathOf("settings.json"), FileMode.Open, FileAccess.Read, FileShare.None))
+            {
+                Assert.Empty(DataManager.LoadRules());
+                Assert.Empty(DataManager.LoadPresets());
+                Assert.Equal("", DataManager.LoadSettings().GlobalNgKeywords);
+            }
+
+            DataManager.SaveRules(new List<SortRule>());
+            DataManager.SavePresets(new List<Preset>());
+            DataManager.SaveSettings(new AppSettings());
+
+            Assert.Single(DataManager.LoadRules());
+            Assert.Single(DataManager.LoadPresets());
+            Assert.Equal("ng", DataManager.LoadSettings().GlobalNgKeywords);
+        }
+
+        [Fact]
+        public void 一時的に読めなかったルールに追加して保存すると_元のファイルの控えが残る()
+        {
+            DataManager.SaveRules(new[] { FullRule("元のルール") });
+            using (new FileStream(PathOf("rules.csv"), FileMode.Open, FileAccess.Read, FileShare.None))
+            {
+                DataManager.LoadRules();
+            }
+
+            DataManager.SaveRules(new[] { FullRule("新しいルール") });
+            DataManager.SaveRules(new[] { FullRule("新しいルール") }); // 控えは1回だけ
+
+            Assert.Contains("元のルール", File.ReadAllText(Assert.Single(Backups("rules.csv"))));
+            Assert.Equal("新しいルール", DataManager.LoadRules().Single().RuleName);
+        }
+
+        [Fact]
+        public void 壊れたファイルは_上書きの前に控えが残る()
+        {
+            File.WriteAllText(PathOf("presets.json"), "[ broken");
+            File.WriteAllText(PathOf("settings.json"), "{ broken");
+            DataManager.LoadPresets();
+            DataManager.LoadSettings();
+
+            DataManager.SavePresets(new List<Preset>());
+            DataManager.SaveSettings(new AppSettings());
+
+            Assert.Equal("[ broken", File.ReadAllText(Assert.Single(Backups("presets.json"))));
+            Assert.Equal("{ broken", File.ReadAllText(Assert.Single(Backups("settings.json"))));
+        }
+
+        [Fact]
+        public void 読み飛ばした行があるルールは_通知され_上書きの前に控えが残る()
+        {
+            DataManager.SaveRules(new[] { FullRule("正しい行") });
+            File.AppendAllText(PathOf("rules.csv"), "壊れた行,True,x\r\n");
+
+            var loaded = DataManager.LoadRules();
+            Assert.Single(ReportedErrors);
+            DataManager.SaveRules(loaded);
+
+            Assert.Contains("壊れた行", File.ReadAllText(Assert.Single(Backups("rules.csv"))));
+        }
     }
 }

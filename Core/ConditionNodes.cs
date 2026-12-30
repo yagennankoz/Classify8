@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Text;
 using System.Text.RegularExpressions;
 
 namespace Classify8.Core
@@ -40,8 +41,14 @@ namespace Classify8.Core
         private readonly StringComparison _comparison;
         private readonly Regex _regex;               // ワイルドカードありの語
 
-        public TermNode(string term, bool ignoreCase)
+        /// <param name="normalizeLiteral">
+        /// 語の文字部分にかける正規化。ワイルドカードは正規化の前に見分けるので、
+        /// 正規化で半角になる全角の「？」「＊」は、ワイルドカードではなくただの文字として扱われる。
+        /// </param>
+        public TermNode(string term, bool ignoreCase, Func<string, string> normalizeLiteral = null)
         {
+            normalizeLiteral ??= s => s;
+
             if (term == "*")
             {
                 _matchAll = true;
@@ -51,16 +58,26 @@ namespace Classify8.Core
             if (term.IndexOfAny(new[] { '*', '?' }) < 0)
             {
                 // ワイルドカードを含まない語は、正規表現を使わず高速な部分一致で判定する
-                _literal = term;
+                _literal = normalizeLiteral(term);
                 _comparison = ignoreCase ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
                 return;
             }
 
-            string pattern = Regex.Escape(term).Replace("\\*", ".*").Replace("\\?", OneCharPattern);
+            var pattern = new StringBuilder();
+            int start = 0;
+            for (int i = 0; i <= term.Length; i++)
+            {
+                if (i < term.Length && term[i] != '*' && term[i] != '?') continue;
+
+                if (i > start) pattern.Append(Regex.Escape(normalizeLiteral(term.Substring(start, i - start))));
+                if (i < term.Length) pattern.Append(term[i] == '*' ? ".*" : OneCharPattern);
+                start = i + 1;
+            }
+
             // ファイル名のような短い文字列では、Compiled はコンパイル時間の方が高くつくため使わない
             var options = RegexOptions.CultureInvariant | RegexOptions.Singleline;
             if (ignoreCase) options |= RegexOptions.IgnoreCase;
-            _regex = new Regex(pattern, options);
+            _regex = new Regex(pattern.ToString(), options);
         }
 
         public bool Evaluate(string targetText)

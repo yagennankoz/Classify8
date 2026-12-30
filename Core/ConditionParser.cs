@@ -6,7 +6,7 @@ namespace Classify8.Core
 {
     /// <summary>
     /// 検索条件の構文:
-    ///   *  ?        ワイルドカード
+    ///   *  ?        ワイルドカード (半角のみ。全角の「＊」「？」は、ただの文字)
     ///   空白         キーワード間は暗黙の AND
     ///   /&amp;  /|  /!   AND / OR / NOT
     ///   /(  /)      グループ化
@@ -56,7 +56,7 @@ namespace Classify8.Core
             return new Token
             {
                 Type = TokenType.Term,
-                Value = TextNormalizer.Normalize(raw, _ignoreWidth, _ignoreKana)
+                Value = raw
             };
         }
 
@@ -199,7 +199,7 @@ namespace Classify8.Core
             if (token.Type == TokenType.Term)
             {
                 pos++;
-                return new TermNode(token.Value, _ignoreCase);
+                return new TermNode(token.Value, _ignoreCase, s => TextNormalizer.Normalize(s, _ignoreWidth, _ignoreKana));
             }
 
             if (token.Type == TokenType.EOF)

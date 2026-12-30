@@ -179,7 +179,7 @@
   "settings.tab.special": "特殊",
   "settings.import_label": "ClassiNy CSVをインポート",
   "settings.import_btn": "インポート",
-  "msg.periodic_invalid": "定周期実行の間隔は、1以上の整数(分)で入力してください。",
+  "msg.periodic_invalid": "定周期実行の間隔は、1～{0}の整数(分)で入力してください。",
   "msg.history_limit_invalid": "履歴の保存件数は、1以上の整数(百件単位)で入力してください。",
   "dialog.import_csv_title": "ClassiNyの振り分け条件CSVファイルを選択してください",
   "dialog.import_csv_filter": "CSVファイル (*.csv)|*.csv|すべてのファイル (*.*)|*.*",
@@ -241,6 +241,14 @@
   "err.rules_load": "ルールの読み込みに失敗しました。",
   "err.rules_save": "ルールの保存に失敗しました。",
   "err.delete_failed": "削除できませんでした (使用中、または権限がない可能性があります): {0}",
+  "err.load_backup_note": "元のファイルは、上書きする前に「{0}.bak-日時」という名前で控えを残します。",
+  "err.rules_broken_rows": "列が足りない行を {0} 件読み飛ばしました。",
+  "err.replace_restore_failed": "ファイルの置き換えに失敗しました。ファイルは次の場所に残っています: {0}",
+  "err.dest_missing": "振り分け先のフォルダがありません: {0}",
+  "err.folder_unreadable": "中を読み取れないフォルダがあるため、処理を中止しました: {0}",
+  "log.skipped_links": "[警告] 循環や重複、システムフォルダにつながるリンクを {0} 件スキップしました (例: {1})",
+  "log.readonly_skipped": "[情報] 読み取り専用のファイルを {0} 件スキップしました。",
+  "msg.confirm_readonly": "読み取り専用のファイルが見つかりました (例: {0})。\n今回の実行で見つかった読み取り専用のファイルを、すべて振り分けますか？",
   "log.file_error": "[エラー] {0}: {1}",
   "safety.drive_root": "ドライブ直下をサブフォルダごと検索することはできません",
   "safety.system_folder": "システムフォルダは振り分け元に指定できません",
@@ -262,5 +270,6 @@
   "status.SkippedSameName": "スキップ (同名あり)",
   "status.SkippedNewerExists": "スキップ (新しいファイル有)",
   "status.SkippedOlderExists": "スキップ (古いファイル有)",
-  "status.WarningSamePath": "警告 (同一パス指定)"
+  "status.WarningSamePath": "警告 (同一パス指定)",
+  "status.WarningInsideItself": "警告 (フォルダ自身の中への振り分け)"
 }

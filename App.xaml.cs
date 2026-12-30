@@ -11,6 +11,9 @@ namespace Classify8
     public partial class App : Application
     {
         private Mutex _mutex;
+        /// <summary>メイン画面の準備が最後まで済んだか</summary>
+        internal static bool IsMainWindowReady { get; set; }
+
         private bool _ownsMutex; // この起動で Mutex を取得できたか (2つ目のインスタンスは所有していない)
 
         protected override void OnStartup(StartupEventArgs e)
@@ -35,6 +38,9 @@ namespace Classify8
                     Loc.F("app.unhandled_error", args.Exception.Message),
                     "Classify8", MessageBoxButton.OK, MessageBoxImage.Error);
                 args.Handled = true; // アプリは継続する
+
+                // メイン画面を作れなかった場合は、画面のないプロセスが残って次の起動も妨げるため、終了する
+                if (!IsMainWindowReady) Shutdown(1);
             };
             AppDomain.CurrentDomain.UnhandledException += (s, args) =>
             {

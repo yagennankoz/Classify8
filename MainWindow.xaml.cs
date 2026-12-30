@@ -88,6 +88,8 @@ namespace Classify8
             {
                 this.WindowState = WindowState.Minimized;
             }
+
+            App.IsMainWindowReady = true;
         }
 
         private SortRule _copyBuffer = null;
@@ -162,7 +164,9 @@ namespace Classify8
                     // 保存された場合は、元のリストの中身を新しい設定で差し替える
                     int index = RulesList.IndexOf(selected);
                     RulesList.RemoveAt(index);
-                    RulesList.Insert(index, new SortRuleViewModel(window.ResultRule, PresetList));
+                    var updated = new SortRuleViewModel(window.ResultRule, PresetList);
+                    RulesList.Insert(index, updated);
+                    if (_cutSource == selected) _cutSource = updated; // 切り取り中のルールを編集しても、貼り付けで移動できるようにする
                     SaveAllRules();
 
                     lvRules.SelectedIndex = index; // 選択状態を復元
@@ -351,7 +355,8 @@ namespace Classify8
         {
             var rowItem = GetRowItemFromOriginalSource(e.OriginalSource as DependencyObject);
 
-            if (e.ClickCount == 2 && rowItem != null)
+            // チェックボックスを素早く2回押しただけで振り分けを実行しないよう、チェックボックスの上は除く
+            if (e.ClickCount == 2 && rowItem != null && !IsOnToggleButton(e.OriginalSource as DependencyObject))
             {
                 e.Handled = true; // ドラッグ操作などに進むのを防ぐ
 
@@ -578,12 +583,17 @@ namespace Classify8
                 int totalCopiedCount = 0;
                 int totalDeletedCount = 0;
                 int totalWarningCount = 0;
+                int readOnlySkippedCount = 0;
 
                 int totalRules = targetRules.Count;
                 int currentRuleIndex = 0;
 
                 var historyRecords = new System.Collections.Concurrent.ConcurrentBag<SortHistory>();
                 var processor = new FileProcessor(CurrentSettings, msg => Dispatcher.InvokeAsync(() => Log(msg)));
+
+                // 読み取り専用のファイルを振り分けるか。最初に見つかったときに1回だけ尋ねる (定周期実行では尋ねずにスキップする)
+                string firstReadOnlyName = null;
+                var allowReadOnly = new Lazy<bool>(() => !isAutoExecution && Dispatcher.Invoke(() => ConfirmReadOnly(firstReadOnlyName)));
 
                 var folderScanCache = new Dictionary<string, List<FileSystemInfo>>();
 
@@ -667,13 +677,18 @@ namespace Classify8
                                 }
 
                                 // エラーが起きても絶対に止まらない独自スキャナーを使用する
-                                var skippedDirs = new List<string>();
-                                itemsToProcess = SafeGetItemsToProcess(srcPath, rule.SearchSubDirectories, rule.TargetType, skippedDirs);
+                                var scan = FolderScanner.Scan(srcPath, rule.SearchSubDirectories, rule.TargetType);
+                                itemsToProcess = scan.Items;
+                                var skippedDirs = scan.InaccessibleDirs;
 
                                 if (skippedDirs.Count > 0)
                                 {
                                     string sample = string.Join(", ", skippedDirs.Take(3));
                                     Dispatcher.Invoke(() => Log(Loc.F("log.skipped_dirs", skippedDirs.Count, sample)));
+                                }
+                                if (scan.SkippedLinks.Count > 0)
+                                {
+                                    Dispatcher.Invoke(() => Log(Loc.F("log.skipped_links", scan.SkippedLinks.Count, scan.SkippedLinks[0])));
                                 }
 
                                 folderScanCache[cacheKey] = itemsToProcess;
@@ -699,6 +714,16 @@ namespace Classify8
                                     if (NgKeywordBuilder.IsExcluded(ngConditionNode, itemName)) return;
 
                                     if (!rule.IsMatch(item)) return;
+
+                                    if (!CurrentSettings.SilentReadOnly && !isDir && (item.Attributes & FileAttributes.ReadOnly) != 0)
+                                    {
+                                        Interlocked.CompareExchange(ref firstReadOnlyName, itemName, null);
+                                        if (!allowReadOnly.Value)
+                                        {
+                                            Interlocked.Increment(ref readOnlySkippedCount);
+                                            return;
+                                        }
+                                    }
 
                                     // (対象が既に存在しない場合は、ProcessItemAsync が null を返す)
                                     var history = await processor.ProcessItemAsync(itemPath, destPath, rule, ct, isDir);
@@ -741,9 +766,14 @@ namespace Classify8
                                         _progressWin.UpdateState(displayRuleName, itemName, currentCount, totalErrorCount);
                                     }
                                 }
-                                catch
+                                catch (OperationCanceledException)
+                                {
+                                    // 中止された場合は、エラーとして数えない
+                                }
+                                catch (Exception ex)
                                 {
                                     Interlocked.Increment(ref totalErrorCount);
+                                    _ = Dispatcher.InvokeAsync(() => Log(Loc.F("log.file_error", item.Name, ex.Message)));
                                 }
                             });
 
@@ -754,7 +784,7 @@ namespace Classify8
                                 {
                                     var parts = keyStr.Split('|');
                                     if (parts.Length < 3) continue;
-                                    string cachedPath = parts[0];
+                                    string cachedPath = parts[0].TrimEnd('\\', '/'); // 末尾の区切りの有無で、同じフォルダを別物と判断しないようにする
                                     bool isSubdirs = parts[2] == "True";
 
                                     foreach (var affectedDir in affectedDestDirs)
@@ -767,9 +797,7 @@ namespace Classify8
                                         }
 
                                         // サブフォルダ検索が有効で、影響を受けたフォルダがその配下にある場合
-                                        string cachedPathSep = cachedPath.EndsWith(Path.DirectorySeparatorChar.ToString())
-                                            ? cachedPath
-                                            : cachedPath + Path.DirectorySeparatorChar;
+                                        string cachedPathSep = cachedPath + Path.DirectorySeparatorChar;
 
                                         if (isSubdirs && affectedDir.StartsWith(cachedPathSep, StringComparison.OrdinalIgnoreCase))
                                         {
@@ -814,6 +842,11 @@ namespace Classify8
                     Log(Loc.F("log.same_location_warning", totalWarningCount));
                 }
 
+                if (readOnlySkippedCount > 0)
+                {
+                    Log(Loc.F("log.readonly_skipped", readOnlySkippedCount));
+                }
+
                 if (!cts.IsCancellationRequested)
                 {
                     string endMessage = totalErrorCount > 0
@@ -842,6 +875,7 @@ namespace Classify8
             }
             finally
             {
+                bool progressWasActive = _progressWin != null && _progressWin.IsActive;
                 if (_progressWin != null)
                 {
                     _progressWin.CompleteAndClose();
@@ -857,6 +891,10 @@ namespace Classify8
                 }
 
                 this.IsEnabled = true;
+
+                // 進捗画面を操作していた場合 (確認に答えた、中止を押したなど) は、閉じた後にメイン画面が他のアプリの後ろへ回らないようにする
+                if (progressWasActive && this.IsVisible) this.Activate();
+
                 RefreshRuleList();
                 _isSorting = false;
                 _currentCts = null;
@@ -875,59 +913,14 @@ namespace Classify8
             }
         }
 
-        private List<FileSystemInfo> SafeGetItemsToProcess(string rootPath, bool recurse, TargetType targetType, List<string> skippedDirs)
+        private bool ConfirmReadOnly(string fileName)
         {
-            var items = new List<FileSystemInfo>();
-            var queue = new Queue<string>();
-            queue.Enqueue(rootPath);
-
-            bool wantFiles = targetType == TargetType.FileOnly || targetType == TargetType.Both;
-            bool wantDirs = targetType == TargetType.DirectoryOnly || targetType == TargetType.Both;
-
-            // 属性・サイズ・更新日時は列挙と同時に取得されるので、後から1件ずつ問い合わせる必要がない。
-            // 隠し/システム属性のファイルも対象にする。
-            var options = new EnumerationOptions
-            {
-                AttributesToSkip = 0,
-                IgnoreInaccessible = false, // 開けないフォルダは例外にして、スキップした記録を残す
-                RecurseSubdirectories = false,
-                ReturnSpecialDirectories = false
-            };
-
-            while (queue.Count > 0)
-            {
-                string current = queue.Dequeue();
-                try
-                {
-                    // 途中で例外になったフォルダの分は、中途半端に追加しない
-                    var found = new List<FileSystemInfo>();
-                    foreach (var info in new DirectoryInfo(current).EnumerateFileSystemInfos("*", options))
-                    {
-                        found.Add(info);
-                    }
-
-                    foreach (var info in found)
-                    {
-                        bool isDir = (info.Attributes & FileAttributes.Directory) == FileAttributes.Directory;
-                        if (isDir)
-                        {
-                            if (wantDirs) items.Add(info);
-                            // サブフォルダがある場合はキューに追加して後で検索する
-                            if (recurse) queue.Enqueue(info.FullName);
-                        }
-                        else if (wantFiles)
-                        {
-                            items.Add(info);
-                        }
-                    }
-                }
-                catch
-                {
-                    // アクセス拒否やパス長超過などのエラーが出たフォルダはスキップして処理を継続する(スキップした事実はログに出す)
-                    skippedDirs?.Add(current);
-                }
-            }
-            return items;
+            string question = Loc.F("msg.confirm_readonly", fileName);
+            Window owner = _progressWin != null && _progressWin.IsVisible ? _progressWin : this;
+            var answer = owner.IsVisible
+                ? MessageBox.Show(owner, question, Loc.T("title.confirm"), MessageBoxButton.YesNo, MessageBoxImage.Question)
+                : MessageBox.Show(question, Loc.T("title.confirm"), MessageBoxButton.YesNo, MessageBoxImage.Question);
+            return answer == MessageBoxResult.Yes;
         }
 
         // ==========================================
@@ -1104,7 +1097,7 @@ namespace Classify8
                 // 5. 確定したフォルダを開く
                 if (Directory.Exists(path))
                 {
-                    Process.Start("explorer.exe", path);
+                    ExplorerLauncher.OpenFolder(path);
                 }
                 else
                 {
@@ -1152,14 +1145,15 @@ namespace Classify8
             var rulesToSave = RulesList.Select(vm => vm.Rule).ToList();
 
             // 他の保存処理が実行中なら、それが終わるまでここで待機する（順番待ち）
-            await _saveLock.WaitAsync();
+            // (画面のスレッドに戻らずに解除する。終了処理は画面のスレッドで解除を待つため、戻ろうとすると互いに待ち合ってしまう)
+            await _saveLock.WaitAsync().ConfigureAwait(false);
             try
             {
                 // 順番が来たら、画面を止めずに裏側のスレッドでファイルに書き込む
                 await System.Threading.Tasks.Task.Run(() =>
                 {
                     DataManager.SaveRules(rulesToSave);
-                });
+                }).ConfigureAwait(false);
             }
             finally
             {
@@ -1208,11 +1202,13 @@ namespace Classify8
             if (CurrentSettings.EnablePeriodicExecution && CurrentSettings.PeriodicIntervalMinutes > 0)
             {
                 _periodicTimer = new System.Windows.Threading.DispatcherTimer();
-                _periodicTimer.Interval = TimeSpan.FromMinutes(CurrentSettings.PeriodicIntervalMinutes);
+                // 設定ファイルに上限を超える値が保存されていても、起動できなくならないようにする
+                int minutes = Math.Min(CurrentSettings.PeriodicIntervalMinutes, AppSettings.MaxPeriodicIntervalMinutes);
+                _periodicTimer.Interval = TimeSpan.FromMinutes(minutes);
                 _periodicTimer.Tick += PeriodicTimer_Tick;
                 _periodicTimer.Start();
 
-                Log(Loc.F("log.periodic_enabled", CurrentSettings.PeriodicIntervalMinutes));
+                Log(Loc.F("log.periodic_enabled", minutes));
             }
             else
             {
@@ -1359,6 +1355,9 @@ namespace Classify8
         // 閉じるボタン「×」が押された時、またはアプリが終了する直前の処理
         private void Window_Closing(object sender, System.ComponentModel.CancelEventArgs e)
         {
+            // 起動の途中で失敗して閉じる場合は、読み込みが済んでいないデータで上書きしない
+            if (!App.IsMainWindowReady) return;
+
             // --- 振り分け処理の実行中に終了しようとした場合 ---
             // そのまま閉じると、移動済みファイルの履歴が保存されないため、処理を中止して後始末が済んでから閉じる
             if (_isSorting && !_sessionEnding)
@@ -1480,7 +1479,9 @@ namespace Classify8
                 {
                     int index = RulesList.IndexOf(targetVm);
                     RulesList.RemoveAt(index);
-                    RulesList.Insert(index, new SortRuleViewModel(window.ResultRule, PresetList));
+                    var updated = new SortRuleViewModel(window.ResultRule, PresetList);
+                    RulesList.Insert(index, updated);
+                    if (_cutSource == targetVm) _cutSource = updated;
                     SaveAllRules();
                     lvRules.SelectedIndex = index;
                     Log(Loc.F("log.rule_updated", window.ResultRule.RuleName));

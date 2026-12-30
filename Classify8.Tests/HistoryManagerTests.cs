@@ -154,5 +154,16 @@ namespace Classify8.Tests
 
             Assert.Equal(2, HistoryManager.LoadHistories().Count);
         }
+
+        [Theory]
+        [InlineData(30000000)]
+        [InlineData(int.MaxValue)]
+        public void 上限に極端に大きな値を指定しても履歴は消えない(int hundreds)
+        {
+            HistoryManager.SaveHistories(new List<SortHistory> { new SortHistory(), new SortHistory() },
+                new AppSettings { LimitHistoryCount = true, HistoryLimitHundreds = hundreds });
+
+            Assert.Equal(2, HistoryManager.LoadHistories().Count);
+        }
     }
 }

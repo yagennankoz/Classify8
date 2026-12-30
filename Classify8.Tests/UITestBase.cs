@@ -140,7 +140,7 @@ namespace Classify8.Tests
         private static string GetAppPath()
         {
             // 相対パス (カレントディレクトリ基準) が使えるなら、それを最優先にする
-            string legacy = Path.GetFullPath(@"..\..\bin\Debug\net8.0-windows\Classify8.exe");
+            string legacy = Path.GetFullPath(@"..\..\bin\Debug\net10.0-windows\Classify8.exe");
             if (File.Exists(legacy)) return legacy;
 
             // テストの実行フォルダから親フォルダをたどって、本体の出力フォルダを探す
@@ -149,7 +149,7 @@ namespace Classify8.Tests
             {
                 foreach (var config in new[] { "Debug", "Release" })
                 {
-                    string candidate = Path.Combine(dir.FullName, "bin", config, "net8.0-windows", "Classify8.exe");
+                    string candidate = Path.Combine(dir.FullName, "bin", config, "net10.0-windows", "Classify8.exe");
                     if (File.Exists(candidate)) return candidate;
                 }
                 dir = dir.Parent;

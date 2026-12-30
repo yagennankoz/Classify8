@@ -332,5 +332,23 @@ namespace Classify8.Tests
         {
             Assert.False(NgKeywordBuilder.IsExcluded(null, "anything.txt"));
         }
+
+        [Theory]
+        [InlineData("なに？", "なに？.txt", true)]
+        [InlineData("なに？", "なにか.txt", false)]
+        [InlineData("＊重要", "＊重要.txt", true)]
+        [InlineData("＊重要", "とても重要.txt", false)]
+        [InlineData("？*.txt", "a？b.txt", true)]
+        [InlineData("？*.txt", "ab.txt", false)]
+        [InlineData("なに?", "なにか.txt", true)]
+        [InlineData("ＡＢ?.txt", "abc.txt", true)]
+        public void 全角の疑問符とアスタリスクはワイルドカードではなく文字として扱う(string condition, string name, bool expected)
+        {
+            var rule = new Classify8.Core.SortRule { SearchCondition = condition };
+            string normalized = Classify8.Core.TextNormalizer.Normalize(name, true, true);
+            rule.CompileCondition();
+
+            Assert.Equal(expected, rule.CompiledCondition.Evaluate(normalized));
+        }
     }
 }

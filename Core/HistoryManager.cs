@@ -83,7 +83,7 @@ namespace Classify8.Core
             if (settings.LimitHistoryCount)
             {
                 // 設定値が 0 や負数でも、履歴が全消去されないように 1 以上に補正する
-                int maxCount = Math.Max(1, settings.HistoryLimitHundreds) * 100;
+                int maxCount = Math.Clamp(settings.HistoryLimitHundreds, 1, int.MaxValue / 100) * 100;
                 if (histories.Count > maxCount)
                 {
                     // 新しいもの（末尾に追加されている前提）を残し、古いものを切り捨てる

@@ -27,13 +27,14 @@ namespace Classify8.Core
         public const string SkippedOlderExists = "SkippedOlderExists";
 
         public const string WarningSamePath = "WarningSamePath";
+        public const string WarningInsideItself = "WarningInsideItself";
 
         public static readonly IReadOnlyList<string> All = new[]
         {
             Moved, Copied, Error,
             DeletedExactMatch, DeletedContentMatch, DeletedNewerExists, DeletedOlderExists,
             SkippedExactMatch, SkippedContentMatch, SkippedSameName, SkippedNewerExists, SkippedOlderExists,
-            WarningSamePath
+            WarningSamePath, WarningInsideItself
         };
 
         // 以前のバージョンが履歴ファイルに保存していた日本語の状態 → コード

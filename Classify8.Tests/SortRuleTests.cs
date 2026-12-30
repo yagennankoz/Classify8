@@ -335,5 +335,26 @@ namespace Classify8.Tests
 
             Assert.False(rule.IsMatch(path, false));
         }
+
+        [Theory]
+        [InlineData(TimeUnit.Day)]
+        [InlineData(TimeUnit.Week)]
+        [InlineData(TimeUnit.Month)]
+        public void 相対日時に極端に大きな値を指定してもエラーにならない(TimeUnit unit)
+        {
+            string file = Path.GetTempFileName();
+            try
+            {
+                var newerThan = new SortRule { SearchCondition = "*", TimeBefore_Enabled = true, TimeBefore_Value = int.MaxValue, TimeBefore_Unit = unit };
+                var olderThan = new SortRule { SearchCondition = "*", TimeAfter_Enabled = true, TimeAfter_Value = int.MaxValue, TimeAfter_Unit = unit };
+
+                Assert.True(newerThan.IsMatch(file, false));
+                Assert.False(olderThan.IsMatch(file, false));
+            }
+            finally
+            {
+                File.Delete(file);
+            }
+        }
     }
 }

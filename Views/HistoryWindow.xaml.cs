@@ -1,5 +1,4 @@
 using System;
-using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Windows;
@@ -71,7 +70,7 @@ namespace Classify8.Views
             else
             {
                 // 万が一APIの呼び出しに失敗した場合は、explorer.exe のコマンドラインで開く
-                Process.Start("explorer.exe", $"/select,\"{filePath}\"");
+                ExplorerLauncher.SelectFile(filePath);
             }
         }
 
@@ -90,7 +89,7 @@ namespace Classify8.Views
                 }
                 else
                 {
-                    Process.Start("explorer.exe", $"\"{selected.SourceDir}\"");
+                    ExplorerLauncher.OpenFolder(selected.SourceDir);
                 }
             }
         }
@@ -108,7 +107,7 @@ namespace Classify8.Views
                 }
                 else
                 {
-                    Process.Start("explorer.exe", $"\"{selected.DestDir}\"");
+                    ExplorerLauncher.OpenFolder(selected.DestDir);
                 }
             }
         }

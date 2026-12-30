@@ -32,6 +32,7 @@ namespace Classify8.Core
 
         // --- 3. 実行条件 ---
         public bool EnablePeriodicExecution { get; set; } = false;
+        public const int MaxPeriodicIntervalMinutes = 35791; // タイマーに設定できる上限 (約25日)
         public int PeriodicIntervalMinutes { get; set; } = 60; // デフォルト60分
 
         public bool MoveToRecycleBin { get; set; } = true;

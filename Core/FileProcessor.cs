@@ -78,6 +78,12 @@ namespace Classify8.Core
                 {
                     return CreateHistory(rule.Id, rule.RuleName, itemName, "", sourcePath, destDir, HistoryStatus.WarningSamePath);
                 }
+
+                // フォルダを自分自身の中へは入れられない (振り分け先のフォルダ自体が条件に一致した場合など)
+                if (isDirectory && PathSafety.IsSameOrInside(fullDest, fullSource))
+                {
+                    return CreateHistory(rule.Id, rule.RuleName, itemName, "", sourcePath, destDir, HistoryStatus.WarningInsideItself);
+                }
             }
             catch
             {
@@ -152,6 +158,7 @@ namespace Classify8.Core
                         }
                     }
 
+                    bool replaceExisting = false;
                     if (File.Exists(destPath))
                     {
                         var srcInfo = new FileInfo(sourcePath);
@@ -168,8 +175,7 @@ namespace Classify8.Core
                         {
                             if (srcInfo.LastWriteTime > destInfo.LastWriteTime)
                             {
-                                DeleteOrThrow(destPath, false);
-                                RemoveFromIndex(destDir, Path.GetFileName(destPath));
+                                replaceExisting = true;
                             }
                             else
                             {
@@ -185,8 +191,7 @@ namespace Classify8.Core
                         {
                             if (srcInfo.LastWriteTime < destInfo.LastWriteTime)
                             {
-                                DeleteOrThrow(destPath, false);
-                                RemoveFromIndex(destDir, Path.GetFileName(destPath));
+                                replaceExisting = true;
                             }
                             else
                             {
@@ -205,7 +210,8 @@ namespace Classify8.Core
                         }
                     }
 
-                    if (rule.IsMoveAction) File.Move(sourcePath, destPath);
+                    if (replaceExisting) ReplaceExisting(sourcePath, destPath, rule.IsMoveAction);
+                    else if (rule.IsMoveAction) File.Move(sourcePath, destPath);
                     else File.Copy(sourcePath, destPath);
 
                     AddToIndex(destDir, Path.GetFileName(destPath));
@@ -230,13 +236,47 @@ namespace Classify8.Core
             return CreateHistory(rule.Id, rule.RuleName, itemName, newFileName, sourcePath, destDir, status, errorMsg);
         }
 
+        /// <summary>
+        /// 振り分け先の既存ファイルを置き換える。
+        /// 先に新しいファイルを一時的な名前で同じフォルダに置き、成功してから既存ファイルを削除する
+        /// (先に削除すると、移動やコピーに失敗したときに既存ファイルだけが失われるため)。
+        /// </summary>
+        private void ReplaceExisting(string sourcePath, string destPath, bool move)
+        {
+            string temp = Path.Combine(Path.GetDirectoryName(destPath), ".c8_" + Guid.NewGuid().ToString("N") + ".tmp");
+            try
+            {
+                if (move) File.Move(sourcePath, temp);
+                else File.Copy(sourcePath, temp);
+
+                DeleteOrThrow(destPath, false);
+                File.Move(temp, destPath);
+            }
+            catch
+            {
+                if (File.Exists(temp))
+                {
+                    try
+                    {
+                        if (File.Exists(sourcePath)) DeletePermanently(temp, false);
+                        else File.Move(temp, sourcePath);
+                    }
+                    catch (Exception ex)
+                    {
+                        throw new IOException(Loc.F("err.replace_restore_failed", temp), ex);
+                    }
+                }
+                throw;
+            }
+        }
+
         // ==========================================
         // 同一ファイルの判定
         // ==========================================
 
         /// <summary>
         /// 振り分け先に同一ファイルが既にあるか調べる。
-        /// 戻り値: ExactMatch(サイズ・更新日時が一致) / ContentMatch(サイズ同一・更新日時違い・中身が同一) / None(重複なし)
+        /// 戻り値: ExactMatch(サイズ・更新日時が一致。連番違いの名前なら中身も同一) / ContentMatch(サイズ同一・更新日時違い・中身が同一) / None(重複なし)
         /// </summary>
         private DuplicateKind CheckIfAlreadyExists(string sourcePath, string destDir, string itemName, CancellationToken ct)
         {
@@ -252,8 +292,8 @@ namespace Classify8.Core
             string[] names = index.GetCandidates(baseName, ext);
             if (names.Length == 0) return DuplicateKind.None;
 
-            // サイズは同じだが更新日時が異なる候補 (内容比較の対象)
-            List<string> sameSizeCandidates = null;
+            // サイズが同じで、内容比較が必要な候補
+            List<(string Path, bool TimeMatches)> sameSizeCandidates = null;
 
             foreach (var destName in names)
             {
@@ -272,25 +312,24 @@ namespace Classify8.Core
 
                 if (destInfo.Length != srcSize) continue;
 
-                // 簡易判定: サイズ一致 + 更新日時が2秒以内 → I/O なしで即決
-                if (Math.Abs((srcTime - destInfo.LastWriteTime).TotalSeconds) <= 2)
-                {
-                    return DuplicateKind.ExactMatch;
-                }
+                bool sameName = string.Equals(destName, itemName, StringComparison.OrdinalIgnoreCase);
+                bool timeMatches = Math.Abs((srcTime - destInfo.LastWriteTime).TotalSeconds) <= 2;
 
-                if (_settings.CompareContentWhenTimestampDiffers)
+                // 簡易判定: 同名 + サイズ一致 + 更新日時が2秒以内 → I/O なしで即決
+                if (sameName && timeMatches) return DuplicateKind.ExactMatch;
+
+                // 連番違いの名前は、続けて保存した別の画像などでもサイズと日時が一致しうるので、必ず中身を確かめる
+                if (timeMatches || _settings.CompareContentWhenTimestampDiffers)
                 {
-                    sameSizeCandidates ??= new List<string>();
+                    sameSizeCandidates ??= new List<(string Path, bool TimeMatches)>();
 
                     // 同名ファイルは最も一致しやすいので先頭に置く
-                    if (string.Equals(destName, itemName, StringComparison.OrdinalIgnoreCase))
-                        sameSizeCandidates.Insert(0, filePath);
-                    else
-                        sameSizeCandidates.Add(filePath);
+                    if (sameName) sameSizeCandidates.Insert(0, (filePath, timeMatches));
+                    else sameSizeCandidates.Add((filePath, timeMatches));
                 }
             }
 
-            // 更新日時の一致候補が無かった場合のみ、内容比較に進む (ここで初めてファイルの中身を読む)
+            // 簡易判定で決まらなかった場合のみ、内容比較に進む (ここで初めてファイルの中身を読む)
             if (sameSizeCandidates != null && sameSizeCandidates.Count > 0 && IsWithinCompareLimit(srcSize))
             {
                 foreach (var candidate in sameSizeCandidates)
@@ -298,9 +337,9 @@ namespace Classify8.Core
                     ContentCompareGate.Wait(ct);
                     try
                     {
-                        if (FileContentComparer.AreContentsEqual(sourcePath, candidate, ct))
+                        if (FileContentComparer.AreContentsEqual(sourcePath, candidate.Path, ct))
                         {
-                            return DuplicateKind.ContentMatch;
+                            return candidate.TimeMatches ? DuplicateKind.ExactMatch : DuplicateKind.ContentMatch;
                         }
                     }
                     finally
@@ -407,8 +446,6 @@ namespace Classify8.Core
 
         private void AddToIndex(string destDir, string fileName) => GetDestIndex(destDir).Add(fileName);
 
-        private void RemoveFromIndex(string destDir, string fileName) => GetDestIndex(destDir).Remove(fileName);
-
         private SemaphoreSlim GetGate(string destDir, string itemName)
         {
             string baseName = GetBaseNameWithoutSerial(itemName, out string ext);
@@ -432,11 +469,12 @@ namespace Classify8.Core
         private void EnsureDestDir(string destDir)
         {
             if (DirExists(destDir)) return;
-            if (_settings.AutoCreateDestFolder)
+            if (!_settings.AutoCreateDestFolder)
             {
-                Directory.CreateDirectory(destDir);
-                _knownDirs.TryAdd(NormalizeDir(destDir), 0);
+                throw new DirectoryNotFoundException(Loc.F("err.dest_missing", destDir));
             }
+            Directory.CreateDirectory(destDir);
+            _knownDirs.TryAdd(NormalizeDir(destDir), 0);
         }
 
         // ==========================================
@@ -494,11 +532,52 @@ namespace Classify8.Core
                 }
                 else
                 {
-                    if (isDirectory && Directory.Exists(path)) Directory.Delete(path, true);
-                    else if (File.Exists(path)) File.Delete(path);
+                    DeletePermanently(path, isDirectory);
                 }
             }
             catch { }
+        }
+
+        // 読み取り専用のままでは削除できないため、属性を外してから削除する。削除できなければ属性を戻す
+        private static void DeletePermanently(string path, bool isDirectory)
+        {
+            if (isDirectory)
+            {
+                if (!Directory.Exists(path)) return;
+
+                // リンク (ジャンクションなど) の先のファイルには触れない
+                var options = new EnumerationOptions { AttributesToSkip = 0, IgnoreInaccessible = true };
+                var queue = new Queue<DirectoryInfo>();
+                queue.Enqueue(new DirectoryInfo(path));
+                while (queue.Count > 0)
+                {
+                    var dir = queue.Dequeue();
+                    if (dir.Attributes.HasFlag(FileAttributes.ReadOnly)) dir.Attributes &= ~FileAttributes.ReadOnly;
+                    if (dir.Attributes.HasFlag(FileAttributes.ReparsePoint) && dir.LinkTarget != null) continue;
+
+                    foreach (var info in dir.EnumerateFileSystemInfos("*", options))
+                    {
+                        if (info is DirectoryInfo sub) queue.Enqueue(sub);
+                        else if (info.Attributes.HasFlag(FileAttributes.ReadOnly)) info.Attributes &= ~FileAttributes.ReadOnly;
+                    }
+                }
+                Directory.Delete(path, true);
+                return;
+            }
+
+            if (!File.Exists(path)) return;
+            var attributes = File.GetAttributes(path);
+            bool readOnly = attributes.HasFlag(FileAttributes.ReadOnly);
+            if (readOnly) File.SetAttributes(path, attributes & ~FileAttributes.ReadOnly);
+            try
+            {
+                File.Delete(path);
+            }
+            catch
+            {
+                if (readOnly) File.SetAttributes(path, attributes);
+                throw;
+            }
         }
 
         private string GetUniquePath(string dir, string originalName, bool isDir)
@@ -518,14 +597,25 @@ namespace Classify8.Core
 
         private void CopyDirectory(string srcDir, string destDir)
         {
-            Directory.CreateDirectory(destDir);
-            foreach (var file in Directory.GetFiles(srcDir))
+            // 先に一覧を確定させてからコピーする (コピー先がコピー元の中にあっても、コピーしたものを再びコピーしない)
+            var scan = FolderScanner.Scan(srcDir, true, TargetType.Both);
+
+            // 読めないフォルダがあれば中止する (続けると、移動のときに中身をコピーしないまま元を削除してしまう)
+            if (scan.InaccessibleDirs.Count > 0)
             {
-                File.Copy(file, Path.Combine(destDir, Path.GetFileName(file)), false);
+                throw new IOException(Loc.F("err.folder_unreadable", scan.InaccessibleDirs[0]));
             }
-            foreach (var dir in Directory.GetDirectories(srcDir))
+            if (scan.SkippedLinks.Count > 0)
             {
-                CopyDirectory(dir, Path.Combine(destDir, Path.GetFileName(dir)));
+                _logCallback(Loc.F("log.skipped_links", scan.SkippedLinks.Count, scan.SkippedLinks[0]));
+            }
+
+            Directory.CreateDirectory(destDir);
+            foreach (var item in scan.Items)
+            {
+                string target = Path.Combine(destDir, Path.GetRelativePath(srcDir, item.FullName));
+                if (item is DirectoryInfo) Directory.CreateDirectory(target);
+                else File.Copy(item.FullName, target, false);
             }
         }
 

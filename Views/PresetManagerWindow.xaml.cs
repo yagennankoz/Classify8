@@ -114,7 +114,7 @@ namespace Classify8.Views
 
         private void BtnBrowse_Click(object sender, RoutedEventArgs e)
         {
-            // .NET 8 の WPF 標準機能である OpenFolderDialog
+            // WPF 標準機能である OpenFolderDialog
             var dialog = new OpenFolderDialog
             {
                 Title = Loc.T("dialog.select_folder")

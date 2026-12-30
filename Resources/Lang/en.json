@@ -179,7 +179,7 @@
   "settings.tab.special": "Special",
   "settings.import_label": "Import ClassiNy CSV",
   "settings.import_btn": "Import",
-  "msg.periodic_invalid": "Please enter the periodic execution interval as an integer of 1 or more (minutes).",
+  "msg.periodic_invalid": "Please enter the periodic execution interval as an integer from 1 to {0} (minutes).",
   "msg.history_limit_invalid": "Please enter the number of saved history entries as an integer of 1 or more (in units of 100).",
   "dialog.import_csv_title": "Select the ClassiNy sort-rule CSV file",
   "dialog.import_csv_filter": "CSV files (*.csv)|*.csv|All files (*.*)|*.*",
@@ -241,6 +241,14 @@
   "err.rules_load": "Failed to load the rules.",
   "err.rules_save": "Failed to save the rules.",
   "err.delete_failed": "Could not delete (the file may be in use, or you may lack permission): {0}",
+  "err.load_backup_note": "Before it is overwritten, the original file will be kept as \"{0}.bak-(date and time)\".",
+  "err.rules_broken_rows": "Skipped {0} row(s) with missing columns.",
+  "err.replace_restore_failed": "Failed to replace the file. The file remains at: {0}",
+  "err.dest_missing": "The destination folder does not exist: {0}",
+  "err.folder_unreadable": "Stopped because a folder could not be read: {0}",
+  "log.skipped_links": "[Warning] Skipped {0} link(s) that are circular, overlap the scanned folders, or lead to a system folder (e.g. {1})",
+  "log.readonly_skipped": "[Info] Skipped {0} read-only file(s).",
+  "msg.confirm_readonly": "A read-only file was found (e.g. {0}).\nSort all read-only files found in this run?",
   "log.file_error": "[Error] {0}: {1}",
   "safety.drive_root": "Searching a drive root together with its subfolders is not allowed",
   "safety.system_folder": "System folders cannot be used as a source",
@@ -262,5 +270,6 @@
   "status.SkippedSameName": "Skipped (same name exists)",
   "status.SkippedNewerExists": "Skipped (newer file exists)",
   "status.SkippedOlderExists": "Skipped (older file exists)",
-  "status.WarningSamePath": "Warning (source and destination are the same)"
+  "status.WarningSamePath": "Warning (source and destination are the same)",
+  "status.WarningInsideItself": "Warning (destination is inside the folder itself)"
 }

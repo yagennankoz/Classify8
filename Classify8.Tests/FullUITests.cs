@@ -314,6 +314,85 @@ namespace Classify8.Tests
         }
 
         [Fact]
+        public void シナリオ_チェックボックスを素早く2回押しても振り分けは実行されない()
+        {
+            const string ruleName = "UIチェック連打テスト用ルール";
+            string root = CreateTempRoot();
+            string src = Path.Combine(root, "src");
+            string dest = Path.Combine(root, "dest");
+            Directory.CreateDirectory(src);
+            Directory.CreateDirectory(dest);
+            string srcFile = Path.Combine(src, "a.txt");
+            File.WriteAllText(srcFile, "A");
+
+            try
+            {
+                AddRule(ruleName, src, dest, "*.txt");
+                var lvRules = MainWindow.FindFirstDescendant(cf => cf.ByAutomationId("lvRules"))?.AsListBox();
+                var checkBox = FindRow(lvRules, ruleName).FindFirstDescendant(cf => cf.ByControlType(ControlType.CheckBox))?.AsCheckBox();
+                Assert.NotNull(checkBox);
+                bool? before = checkBox.IsChecked;
+
+                checkBox.DoubleClick();
+                Thread.Sleep(2500);
+
+                Assert.True(File.Exists(srcFile), "チェックボックスを2回押しただけで振り分けが実行されました。");
+                Assert.Equal(before, checkBox.IsChecked); // 2回切り替わって元に戻る
+            }
+            finally
+            {
+                DeleteRuleByName(ruleName);
+                TryDeleteDirectory(root);
+            }
+        }
+
+        [Fact]
+        public void シナリオ_読み取り専用ファイルの確認をONにすると_はいを選んだときだけ振り分ける()
+        {
+            const string ruleName = "UI読み取り専用テスト用ルール";
+            string root = CreateTempRoot();
+            string src = Path.Combine(root, "src");
+            string dest = Path.Combine(root, "dest");
+            Directory.CreateDirectory(src);
+            Directory.CreateDirectory(dest);
+            string srcFile = Path.Combine(src, "a.txt");
+            string destFile = Path.Combine(dest, "a.txt");
+            File.WriteAllText(srcFile, "A");
+            File.SetAttributes(srcFile, FileAttributes.ReadOnly);
+
+            try
+            {
+                SetSettingCheckBox("chkSilentReadOnly", false);
+                AddRule(ruleName, src, dest, "*.txt");
+
+                DoubleClickRule(ruleName);
+                var confirm1 = FindDialog("確認");
+                Assert.NotNull(confirm1);
+                ClickDialogButton(confirm1, "いいえ", "7");
+                Thread.Sleep(2000);
+                Assert.True(File.Exists(srcFile));
+                Assert.False(File.Exists(destFile));
+
+                DoubleClickRule(ruleName);
+                var confirm2 = FindDialog("確認");
+                Assert.NotNull(confirm2);
+                ClickDialogButton(confirm2, "はい", "6");
+                Assert.True(WaitUntil(() => File.Exists(destFile) && !File.Exists(srcFile)),
+                    "「はい」を選んだのに振り分けが実行されませんでした。");
+            }
+            finally
+            {
+                Thread.Sleep(1500);
+                foreach (var file in new[] { srcFile, destFile })
+                {
+                    if (File.Exists(file)) File.SetAttributes(file, FileAttributes.Normal);
+                }
+                DeleteRuleByName(ruleName);
+                TryDeleteDirectory(root);
+            }
+        }
+
+        [Fact]
         public void シナリオ_内容が同じファイルは重複として元ファイルが片付けられる()
         {
             const string ruleName = "UI重複テスト用ルール";

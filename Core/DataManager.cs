@@ -31,6 +31,58 @@ namespace Classify8.Core
             try { ErrorReporter?.Invoke(message + "\n" + ex.Message); } catch { }
         }
 
+        // ==========================================
+        // 読み込めなかったファイルの保護
+        // 読み込みに失敗すると、アプリは空の状態や初期値で動く。そのまま保存すると元のデータを失うため、
+        // 失敗したファイルを覚えておき、上書きする前に控えを残す。
+        // ==========================================
+        private enum LoadFailure { Unreadable, Broken }
+
+        private static readonly Dictionary<string, LoadFailure> _failedFiles =
+            new Dictionary<string, LoadFailure>(StringComparer.OrdinalIgnoreCase);
+
+        private static void MarkLoaded(string path)
+        {
+            lock (_failedFiles) { _failedFiles.Remove(path); }
+        }
+
+        private static void ReportLoadError(string path, string message, Exception ex)
+        {
+            var kind = ex is IOException || ex is UnauthorizedAccessException ? LoadFailure.Unreadable : LoadFailure.Broken;
+            lock (_failedFiles) { _failedFiles[path] = kind; }
+            ReportError(message + "\n" + Loc.F("err.load_backup_note", Path.GetFileName(path)), ex);
+        }
+
+        // Excel などが書き込み用に開いているファイルも読めるようにする
+        private static string ReadShared(string path)
+        {
+            using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+            using (var reader = new StreamReader(stream, Encoding.UTF8))
+            {
+                return reader.ReadToEnd();
+            }
+        }
+
+        /// <param name="emptyContent">何も読み込めなかった状態のまま保存したときの内容</param>
+        private static void WriteProtected(string path, string content, string emptyContent, Encoding encoding = null)
+        {
+            LoadFailure kind = default;
+            bool failed;
+            lock (_failedFiles) { failed = _failedFiles.TryGetValue(path, out kind); }
+
+            if (failed && File.Exists(path))
+            {
+                // 一時的に読めなかっただけで、その後何も変更されていなければ、元のファイルをそのまま残す
+                if (kind == LoadFailure.Unreadable && content == emptyContent) return;
+
+                // 控えを作れなかった場合は例外になり、上書きしない
+                File.Copy(path, path + ".bak-" + DateTime.Now.ToString("yyyyMMddHHmmssfff", CultureInfo.InvariantCulture), false);
+            }
+
+            AtomicFile.WriteAllText(path, content, encoding);
+            MarkLoaded(path);
+        }
+
         private static readonly JsonSerializerOptions JsonOptions = new JsonSerializerOptions
         {
             WriteIndented = true,
@@ -45,15 +97,24 @@ namespace Classify8.Core
         {
             if (File.Exists(SettingsFile))
             {
-                try { return JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(SettingsFile), JsonOptions) ?? new AppSettings(); }
-                catch (Exception ex) { ReportError(Loc.T("err.settings_load"), ex); }
+                try
+                {
+                    var settings = JsonSerializer.Deserialize<AppSettings>(ReadShared(SettingsFile), JsonOptions) ?? new AppSettings();
+                    MarkLoaded(SettingsFile);
+                    return settings;
+                }
+                catch (Exception ex) { ReportLoadError(SettingsFile, Loc.T("err.settings_load"), ex); }
             }
             return new AppSettings();
         }
 
         public static void SaveSettings(AppSettings settings)
         {
-            try { AtomicFile.WriteAllText(SettingsFile, JsonSerializer.Serialize(settings, JsonOptions)); }
+            try
+            {
+                WriteProtected(SettingsFile, JsonSerializer.Serialize(settings, JsonOptions),
+                    JsonSerializer.Serialize(new AppSettings(), JsonOptions));
+            }
             catch (Exception ex) { ReportError(Loc.T("err.settings_save"), ex); }
         }
 
@@ -61,15 +122,20 @@ namespace Classify8.Core
         {
             if (File.Exists(PresetsFile))
             {
-                try { return JsonSerializer.Deserialize<List<Preset>>(File.ReadAllText(PresetsFile), JsonOptions) ?? new List<Preset>(); }
-                catch (Exception ex) { ReportError(Loc.T("err.presets_load"), ex); }
+                try
+                {
+                    var presets = JsonSerializer.Deserialize<List<Preset>>(ReadShared(PresetsFile), JsonOptions) ?? new List<Preset>();
+                    MarkLoaded(PresetsFile);
+                    return presets;
+                }
+                catch (Exception ex) { ReportLoadError(PresetsFile, Loc.T("err.presets_load"), ex); }
             }
             return new List<Preset>();
         }
 
         public static void SavePresets(IEnumerable<Preset> presets)
         {
-            try { AtomicFile.WriteAllText(PresetsFile, JsonSerializer.Serialize(presets, JsonOptions)); }
+            try { WriteProtected(PresetsFile, JsonSerializer.Serialize(presets, JsonOptions), "[]"); }
             catch (Exception ex) { ReportError(Loc.T("err.presets_save"), ex); }
         }
 
@@ -100,12 +166,16 @@ namespace Classify8.Core
             try
             {
                 var lines = ReadCsvLines(RulesFile);
-                if (lines.Count <= 1) return rules; // ヘッダーのみ、または空
+                int skippedRows = 0;
 
                 for (int i = 1; i < lines.Count; i++) // 1行目(ヘッダー)をスキップ
                 {
                     var cols = lines[i];
-                    if (cols.Length < 32) continue;
+                    if (cols.Length < 32)
+                    {
+                        if (cols.Any(c => !string.IsNullOrWhiteSpace(c))) skippedRows++;
+                        continue;
+                    }
 
                     var rule = new SortRule();
                     rule.RuleName = cols[0];
@@ -159,8 +229,12 @@ namespace Classify8.Core
 
                     rules.Add(rule);
                 }
+
+                // 読み飛ばした行は、次の保存で消えてしまうため、控えを残す対象にする
+                if (skippedRows > 0) throw new FormatException(Loc.F("err.rules_broken_rows", skippedRows));
+                MarkLoaded(RulesFile);
             }
-            catch (Exception ex) { ReportError(Loc.T("err.rules_load"), ex); }
+            catch (Exception ex) { ReportLoadError(RulesFile, Loc.T("err.rules_load"), ex); }
 
             return rules;
         }
@@ -173,6 +247,7 @@ namespace Classify8.Core
 
                 // ヘッダー書き込み
                 sb.AppendLine(string.Join(",", CsvHeaders));
+                string emptyContent = sb.ToString();
 
                 // データ書き込み
                 foreach (var rule in rules)
@@ -223,7 +298,7 @@ namespace Classify8.Core
                 }
 
                 // UTF-8(BOM付き)で保存し、Excelでの文字化けを防ぐ (一時ファイル経由で原子的に書き込む)
-                AtomicFile.WriteAllText(RulesFile, sb.ToString(), new UTF8Encoding(true));
+                WriteProtected(RulesFile, sb.ToString(), emptyContent, new UTF8Encoding(true));
             }
             catch (Exception ex) { ReportError(Loc.T("err.rules_save"), ex); }
         }
@@ -256,7 +331,7 @@ namespace Classify8.Core
         // 全体を1文字ずつ読む状態機械。引用符内の改行も正しく扱い、引用符が閉じていなくても必ず終了する。
         private static List<string[]> ReadCsvLines(string filePath)
         {
-            string text = File.ReadAllText(filePath, Encoding.UTF8); // BOM は自動で処理される
+            string text = ReadShared(filePath); // BOM は自動で処理される
 
             var result = new List<string[]>();
             var row = new List<string>();

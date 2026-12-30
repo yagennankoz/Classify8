@@ -124,10 +124,18 @@ namespace Classify8.Core
 
         private DateTime GetRelativeDate(DateTime baseDate, int value, TimeUnit unit)
         {
-            if (unit == TimeUnit.Day) return baseDate.AddDays(-value);
-            if (unit == TimeUnit.Week) return baseDate.AddDays(-value * 7);
-            if (unit == TimeUnit.Month) return baseDate.AddMonths(-value);
-            return baseDate;
+            try
+            {
+                if (unit == TimeUnit.Day) return baseDate.AddDays(-(double)value);
+                if (unit == TimeUnit.Week) return baseDate.AddDays(-(double)value * 7);
+                if (unit == TimeUnit.Month) return baseDate.AddMonths(-value);
+                return baseDate;
+            }
+            catch (ArgumentOutOfRangeException)
+            {
+                // 西暦1年より前になるほど大きな値は、「どのファイルよりも古い日時」とみなす
+                return DateTime.MinValue;
+            }
         }
     }
 }

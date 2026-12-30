@@ -507,5 +507,140 @@ namespace Classify8.Tests
             Assert.Equal(count, Directory.GetFiles(_dest).Length);
             Assert.True(_logs.IsEmpty);
         }
+
+        // =========================================================
+        // 失敗しても既存のファイルを失わない / 誤って削除しない
+        // =========================================================
+        [Theory]
+        [InlineData(ConflictResolution.KeepNewer, true)]
+        [InlineData(ConflictResolution.KeepNewer, false)]
+        [InlineData(ConflictResolution.KeepOlder, true)]
+        public async Task 置き換えに失敗しても_振り分け先の既存ファイルは残る(ConflictResolution resolution, bool move)
+        {
+            bool newer = resolution == ConflictResolution.KeepNewer;
+            string dest = Write(Path.Combine(_dest, "a.txt"), "existing", newer ? Old : New);
+            string src = Write(Path.Combine(_src, "a.txt"), "source content", newer ? New : Old);
+            var settings = Settings();
+            settings.DiffSizeResolution = resolution;
+
+            using (new FileStream(src, FileMode.Open, FileAccess.Read, move ? FileShare.Read : FileShare.None))
+            {
+                var history = await Process(NewProcessor(settings), src, move ? MoveRule() : CopyRule());
+                Assert.Equal(HistoryStatus.Error, history.Status);
+            }
+
+            Assert.Equal("existing", File.ReadAllText(dest));
+            Assert.True(File.Exists(src));
+            Assert.Single(Directory.GetFiles(_dest)); // 一時ファイルも残らない
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task 既存ファイルを削除できず置き換えに失敗したら_元の状態に戻る(bool move)
+        {
+            string dest = Write(Path.Combine(_dest, "a.txt"), "existing", Old);
+            string src = Write(Path.Combine(_src, "a.txt"), "source content", New);
+            var settings = Settings();
+            settings.DiffSizeResolution = ConflictResolution.KeepNewer;
+
+            using (new FileStream(dest, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                var history = await Process(NewProcessor(settings), src, move ? MoveRule() : CopyRule());
+                Assert.Equal(HistoryStatus.Error, history.Status);
+            }
+
+            Assert.Equal("existing", File.ReadAllText(dest));
+            Assert.Equal("source content", File.ReadAllText(src));
+            Assert.Single(Directory.GetFiles(_dest));
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task 連番違いの名前は_サイズと日時が同じでも中身が違えば別のファイルとして扱う(bool compareSetting)
+        {
+            Write(Path.Combine(_dest, "scan(1).bmp"), "AAAA", New);
+            string src = Write(Path.Combine(_src, "scan(2).bmp"), "BBBB", New);
+            var settings = Settings();
+            settings.CompareContentWhenTimestampDiffers = compareSetting;
+
+            var history = await Process(NewProcessor(settings), src, MoveRule());
+
+            Assert.Equal(HistoryStatus.Moved, history.Status);
+            Assert.Equal("BBBB", File.ReadAllText(Path.Combine(_dest, "scan(2).bmp")));
+        }
+
+        [Fact]
+        public async Task 連番違いの名前で_日時も中身も同じなら完全一致として扱う()
+        {
+            Write(Path.Combine(_dest, "scan(1).bmp"), "AAAA", New);
+            string src = Write(Path.Combine(_src, "scan.bmp"), "AAAA", New);
+
+            var history = await Process(NewProcessor(), src, MoveRule());
+
+            Assert.Equal(HistoryStatus.DeletedExactMatch, history.Status);
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task 読み取り専用のファイルも重複なら削除できる(bool readOnly)
+        {
+            Write(Path.Combine(_dest, "a.txt"), "x", New);
+            string src = Write(Path.Combine(_src, "a.txt"), "x", New);
+            if (readOnly) File.SetAttributes(src, FileAttributes.ReadOnly);
+
+            var history = await Process(NewProcessor(), src, MoveRule());
+
+            Assert.Equal(HistoryStatus.DeletedExactMatch, history.Status);
+            Assert.False(File.Exists(src));
+        }
+
+        // =========================================================
+        // フォルダのコピー
+        // =========================================================
+        [Theory]
+        [InlineData("", true)]
+        [InlineData("", false)]
+        [InlineData("deep", false)]
+        public async Task フォルダを自分自身の中へは入れず_警告にする(string sub, bool move)
+        {
+            string dir = Path.Combine(_src, "Sorted");
+            Write(Path.Combine(dir, "x.txt"), "x");
+
+            var history = await Process(NewProcessor(), dir, move ? MoveRule() : CopyRule(), true, Path.Combine(dir, sub));
+
+            Assert.Equal(HistoryStatus.WarningInsideItself, history.Status);
+            Assert.Single(Directory.GetFileSystemEntries(dir));
+        }
+
+        [Fact]
+        public async Task 自動作成がOFFなら_フォルダのコピーでも振り分け先を作らない()
+        {
+            string dir = Path.Combine(_src, "folderA");
+            Write(Path.Combine(dir, "f.txt"), "x");
+            var settings = Settings();
+            settings.AutoCreateDestFolder = false;
+            string missing = Path.Combine(_root, "missing");
+
+            var history = await Process(NewProcessor(settings), dir, CopyRule(), true, missing);
+
+            Assert.Equal(HistoryStatus.Error, history.Status);
+            Assert.False(Directory.Exists(missing));
+        }
+
+        [Fact]
+        public async Task 循環するリンクを含むフォルダもコピーが終わる()
+        {
+            string dir = Path.Combine(_src, "folderA");
+            Write(Path.Combine(dir, "f.txt"), "x");
+            Junction.Create(Path.Combine(dir, "loop"), dir);
+
+            var history = await Process(NewProcessor(), dir, CopyRule(), true);
+
+            Assert.Equal(HistoryStatus.Copied, history.Status);
+            Assert.Single(Directory.GetFiles(Path.Combine(_dest, "folderA"), "*", SearchOption.AllDirectories));
+        }
     }
 }

@@ -118,9 +118,9 @@ namespace Classify8.Views
         private void BtnSave_Click(object sender, RoutedEventArgs e)
         {
             // 数値の入力チェック (不正な値が黙って無視・全消去につながらないようにする)
-            if (rbPeriodicOn.IsChecked == true && !(int.TryParse(txtPeriodicMinutes.Text, out int minutes) && minutes >= 1))
+            if (rbPeriodicOn.IsChecked == true && !(int.TryParse(txtPeriodicMinutes.Text, out int minutes) && minutes >= 1 && minutes <= AppSettings.MaxPeriodicIntervalMinutes))
             {
-                MessageBox.Show(this, Loc.T("msg.periodic_invalid"), Loc.T("title.input_error"), MessageBoxButton.OK, MessageBoxImage.Warning);
+                MessageBox.Show(this, Loc.F("msg.periodic_invalid", AppSettings.MaxPeriodicIntervalMinutes), Loc.T("title.input_error"), MessageBoxButton.OK, MessageBoxImage.Warning);
                 txtPeriodicMinutes.Focus();
                 return;
             }
